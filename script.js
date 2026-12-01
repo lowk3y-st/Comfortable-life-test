@@ -229,11 +229,11 @@
   var CFG = window.CL_CONFIG || {}, pollVote = null;
   var pStatus = $("poll-status"), pForm = $("poll-form"), pYes = $("poll-yes"), pNo = $("poll-no");
   var MSG = {
-    thanks: { ru: "Спасибо! Ваш ответ получен.", en: "Thank you! Your answer was received." },
-    thanksWish: { ru: "Спасибо! Пожелание отправлено.", en: "Thank you! Your wish was sent." },
+    thanks: { ru: "Спасибо! Ваш ответ отправлен.", en: "Thank you! Your answer was sent." },
+    done: { ru: "Вы уже ответили на опрос. Спасибо!", en: "You have already answered the poll. Thank you!" },
+    pick: { ru: "Сначала выберите «Да» или «Нет».", en: "Please choose Yes or No first." },
     off: { ru: "Приём ответов ещё не подключён. Попробуйте позже.", en: "Collecting answers is not connected yet. Please try later." },
     fail: { ru: "Не удалось отправить. Ответ сохранён и уйдёт при следующем визите.", en: "Could not send. Your answer is saved and will go out on your next visit." },
-    empty: { ru: "Напишите хотя бы пару слов.", en: "Please write a few words." },
     ph: { ru: "Например: хочу видеть в приложении…", en: "For example: I would like the app to…" }
   };
   function uid() {
@@ -284,31 +284,35 @@
     if (pYes) pYes.setAttribute("aria-pressed", v === "yes" ? "true" : "false");
     if (pNo) pNo.setAttribute("aria-pressed", v === "no" ? "true" : "false");
   }
-  function vote(v) {
-    markVote(v);
-    pForm.hidden = false;
+  function lockPoll(doneKey) {
     pYes.disabled = pNo.disabled = true;
-    var voteId = lsGet("cl-vote-id") || uid(); lsSet("cl-vote-id", voteId);
-    send({ type: "vote", id: voteId, vote: v, lang: lang(), ts: new Date().toISOString() }).then(function () {
-      lsSet("cl-voted", v); setStatus("thanks");
-    }, function (e) { setStatus(e && e.message === "off" ? "off" : "fail", true); }).then(function () {
-      pYes.disabled = pNo.disabled = false;
-    });
+    $("poll-text").disabled = true; $("poll-send").disabled = true;
+    setStatus(doneKey);
   }
   if (pYes && pNo && pForm) {
-    pYes.addEventListener("click", function () { vote("yes"); });
-    pNo.addEventListener("click", function () { vote("no"); });
+    /* choosing Yes / No only marks the button, nothing leaves the page until Send */
+    pYes.addEventListener("click", function () { markVote("yes"); setStatus(""); });
+    pNo.addEventListener("click", function () { markVote("no"); setStatus(""); });
     var prev = lsGet("cl-voted");
-    if (prev === "yes" || prev === "no") { markVote(prev); }
+    if (prev === "yes" || prev === "no") { markVote(prev); lockPoll("done"); }
     pForm.addEventListener("submit", function (e) {
       e.preventDefault();
-      var txt = $("poll-text").value.replace(/^\s+|\s+$/g, "");
+      if (lsGet("cl-voted")) { lockPoll("done"); return; }
       if ($("poll-hp").value) return;
-      if (!txt) { setStatus("empty", true); return; }
-      var btn = $("poll-send"); btn.disabled = true;
-      send({ type: "wish", id: uid(), vote: pollVote || lsGet("cl-voted") || "", text: txt.slice(0, 1000), lang: lang(), ts: new Date().toISOString() }).then(function () {
-        $("poll-text").value = ""; setStatus("thanksWish");
-      }, function (e2) { setStatus(e2 && e2.message === "off" ? "off" : "fail", true); }).then(function () { btn.disabled = false; });
+      if (!pollVote) { setStatus("pick", true); return; }
+      var txt = $("poll-text").value.replace(/^\s+|\s+$/g, "").slice(0, 1000);
+      var btn = $("poll-send"); btn.disabled = true; pYes.disabled = pNo.disabled = true;
+      var voteId = uid(), v = pollVote, l = lang(), ts = new Date().toISOString();
+      send({ type: "vote", id: voteId, vote: v, lang: l, ts: ts }).then(function () {
+        lsSet("cl-voted", v);
+        lockPoll("thanks");
+        if (txt) {
+          send({ type: "wish", id: uid(), vote: v, text: txt, lang: l, ts: ts }).catch(function () {});
+        }
+      }, function (err) {
+        setStatus(err && err.message === "off" ? "off" : "fail", true);
+        btn.disabled = false; pYes.disabled = pNo.disabled = false;
+      });
     });
     flush();
   }
